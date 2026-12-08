@@ -18,21 +18,42 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Cache Gradle & Android SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            android-sdk
+          key: riskguard-sdk34-gradle85-${{ hashFiles('**/*.gradle', '**/*.gradle.kts', 'gradle.properties') }}
+
       - name: Setup Android SDK & Gradle Wrapper
         run: |
           sudo apt-get update && sudo apt-get install -y gradle unzip curl
           export ANDROID_HOME=$PWD/android-sdk
-          mkdir -p "$ANDROID_HOME/cmdline-tools"
-          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/tools.zip
-          unzip -q /tmp/tools.zip -d "$ANDROID_HOME/cmdline-tools"
-          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/tools.zip
+            unzip -q /tmp/tools.zip -d "$ANDROID_HOME/cmdline-tools"
+            mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          fi
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          gradle wrapper --gradle-version 8.5 --no-daemon
+          if [ ! -x "./gradlew" ]; then
+            gradle wrapper --gradle-version 8.5 --no-daemon
+          fi
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          for attempt in 1 2 3 4; do
+            echo "Build attempt $attempt..."
+            if ./gradlew :app:assembleDebug --no-daemon --refresh-dependencies; then
+              exit 0
+            fi
+            sleep 15
+          done
+          ./gradlew :app:assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
